@@ -38,9 +38,37 @@ daily verse.
 
 ## Daily Worker
 
-Source now lives in `workers/daily-verse/` (previously dashboard-only). It
+Source lives in `workers/daily-verse/` (previously dashboard-only). It
 filters `suppressed_at IS NULL` and sends RFC 8058 one-click unsubscribe headers;
 `/api/unsubscribe` accepts the one-click `POST`.
+
+### Reading order (per subscriber)
+
+Each subscriber reads the whole corpus in order, one unit a day, continuing
+from their last delivery (`subscriber_deliveries.verse_path`); new subscribers
+start at Śiva Sūtras 1.1. Order: Śiva Sūtras → Vijñāna Bhairava → Spanda →
+Pratyabhijñā-hṛdayam → Parātrīśikā → Śivadṛṣṭi → Īśvarapratyabhijñā-kārikā →
+Tantrasāra → Gītārtha-saṅgraha → Karpūrādi Stotra → Mahānirvāṇa Tantra, then
+it restarts. The build writes `/_data/corpus/mail/index.json` (ordered keys)
+and English-only `chunk-N.json` files (50 units each) via
+`scripts/static-corpus-export.ts`; the Worker loads the index plus one chunk.
+
+### Reliability
+
+* Crons: `0 6` (EU) and `0 13` (US) send; `30 6` / `30 13` retry whatever the
+  first run missed. Per-day dedup + Resend idempotency keys prevent doubles.
+* Batches of 50 in a loop up to `MAX_DAILY_SENDS` per run (default 90 —
+  Resend's free plan caps ALL mail at 100/day). Least-recently-served first.
+* Transient Resend errors (0/408/429/5xx) are retried once in-run.
+* Alert email to the `ALERT_EMAIL` secret when a run aborts (corpus
+  unreachable), has failed sends, or hits the cap.
+* Workers Logs enabled (`[observability]`).
+
+### Design
+
+"Manuscript + word by word": centred Devanagari (one line per pāda), IAST,
+a rule, the English translation, then a word-by-word table. No buttons or
+interactive parts; the only link is Unsubscribe.
 
 **Order of operations:** apply migration 0005 to `sohamhamso-pii` *before*
 deploying the Worker (its query references `suppressed_at`).
