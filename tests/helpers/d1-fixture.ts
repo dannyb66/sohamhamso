@@ -48,6 +48,10 @@ export function makeD1Fixture(): {
       region TEXT NOT NULL CHECK(region IN ('us', 'eu')),
       confirmed INTEGER NOT NULL DEFAULT 0,
       confirmed_at TEXT,
+      email_sent_at TEXT,
+      email_failed_at TEXT,
+      suppressed_at TEXT,
+      suppressed_reason TEXT,
       UNIQUE (email_hash, language)
     );
     CREATE TABLE subscriber_deliveries (

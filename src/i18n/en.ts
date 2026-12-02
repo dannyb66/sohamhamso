@@ -82,7 +82,8 @@ export const en = {
   'subscribe.lang.soon_title': 'Coming soon — see methodology',
   'subscribe.button': 'subscribe',
   'subscribe.status.pending': 'Subscribing…',
-  'subscribe.status.success': "You're subscribed. The first verse arrives at sunrise.",
+  'subscribe.status.success':
+    'Almost there — check your inbox for a confirmation email from sohamhamso. Not there in a minute? Look in Spam or Promotions and mark it “Not spam”.',
   'subscribe.status.error': "Couldn't subscribe. Try again or email us.",
 
   // ── FeaturedVerseHero (FeaturedVerseHero.astro) ────────────────────────

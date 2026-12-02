@@ -188,6 +188,8 @@ CREATE TABLE IF NOT EXISTS subscribers (
   email_nonce TEXT,
   email_sent_at TEXT,
   email_failed_at TEXT,
+  suppressed_at TEXT,        -- hard bounce / complaint (Resend webhook); never mail again
+  suppressed_reason TEXT,
   -- A given email may subscribe to multiple languages (one row per
   -- (email_hash, language) pair). Idempotent re-subscribes hit this
   -- unique key and are absorbed at the API layer.

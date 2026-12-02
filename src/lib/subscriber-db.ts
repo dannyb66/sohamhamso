@@ -42,8 +42,17 @@ export interface SubscriberDb {
   ): Promise<{
     unsubscribe_token: string;
     confirmed: boolean;
+    /** Last time a confirmation email was accepted by the provider (UTC, D1 `datetime()` format). */
+    email_sent_at?: string | null;
+    /** Set when the address hard-bounced or complained (Resend webhook). Never mail it again. */
+    suppressed_at?: string | null;
   } | null>;
   markConfirmationDelivery?(token: string, sent: boolean): Promise<void>;
+  /**
+   * Mark every row for this address as suppressed (hard bounce or spam
+   * complaint). Returns the number of rows changed.
+   */
+  suppressByHash?(email_hash: string, reason: string): Promise<number>;
 }
 
 export type D1Database = {
@@ -104,13 +113,23 @@ function makeD1Backend(db: D1Database): SubscriberDb {
     async findSubscriber(email_hash, language) {
       const result = await db
         .prepare(
-          'SELECT unsubscribe_token, confirmed FROM subscribers WHERE email_hash = ? AND language = ? LIMIT 1',
+          'SELECT unsubscribe_token, confirmed, email_sent_at, suppressed_at FROM subscribers WHERE email_hash = ? AND language = ? LIMIT 1',
         )
         .bind(email_hash, language)
-        .all<{ unsubscribe_token: string; confirmed: number }>();
+        .all<{
+          unsubscribe_token: string;
+          confirmed: number;
+          email_sent_at: string | null;
+          suppressed_at: string | null;
+        }>();
       const row = result.results[0];
       return row
-        ? { unsubscribe_token: row.unsubscribe_token, confirmed: row.confirmed === 1 }
+        ? {
+            unsubscribe_token: row.unsubscribe_token,
+            confirmed: row.confirmed === 1,
+            email_sent_at: row.email_sent_at ?? null,
+            suppressed_at: row.suppressed_at ?? null,
+          }
         : null;
     },
     async markConfirmationDelivery(token, sent) {
@@ -122,6 +141,15 @@ function makeD1Backend(db: D1Database): SubscriberDb {
         )
         .bind(token)
         .run();
+    },
+    async suppressByHash(email_hash, reason) {
+      const result = await db
+        .prepare(
+          "UPDATE subscribers SET suppressed_at = COALESCE(suppressed_at, datetime('now')), suppressed_reason = ? WHERE email_hash = ?",
+        )
+        .bind(reason, email_hash)
+        .run();
+      return (result as { meta?: { changes?: number } }).meta?.changes ?? 0;
     },
   };
 }
@@ -180,6 +208,8 @@ async function makeBunBackend(): Promise<SubscriberDb> {
   bunSafeAlter(db, 'ALTER TABLE subscribers ADD COLUMN email TEXT;');
   bunSafeAlter(db, 'ALTER TABLE subscribers ADD COLUMN email_sent_at TEXT;');
   bunSafeAlter(db, 'ALTER TABLE subscribers ADD COLUMN email_failed_at TEXT;');
+  bunSafeAlter(db, 'ALTER TABLE subscribers ADD COLUMN suppressed_at TEXT;');
+  bunSafeAlter(db, 'ALTER TABLE subscribers ADD COLUMN suppressed_reason TEXT;');
 
   const insertStmt = db.prepare(
     `INSERT INTO subscribers
@@ -219,11 +249,21 @@ async function makeBunBackend(): Promise<SubscriberDb> {
     async findSubscriber(email_hash, language) {
       const row = db
         .prepare(
-          'SELECT unsubscribe_token, confirmed FROM subscribers WHERE email_hash = ? AND language = ? LIMIT 1',
+          'SELECT unsubscribe_token, confirmed, email_sent_at, suppressed_at FROM subscribers WHERE email_hash = ? AND language = ? LIMIT 1',
         )
-        .get(email_hash, language) as { unsubscribe_token: string; confirmed: number } | null;
+        .get(email_hash, language) as {
+        unsubscribe_token: string;
+        confirmed: number;
+        email_sent_at: string | null;
+        suppressed_at: string | null;
+      } | null;
       return row
-        ? { unsubscribe_token: row.unsubscribe_token, confirmed: row.confirmed === 1 }
+        ? {
+            unsubscribe_token: row.unsubscribe_token,
+            confirmed: row.confirmed === 1,
+            email_sent_at: row.email_sent_at ?? null,
+            suppressed_at: row.suppressed_at ?? null,
+          }
         : null;
     },
     async markConfirmationDelivery(token, sent) {
@@ -232,6 +272,14 @@ async function makeBunBackend(): Promise<SubscriberDb> {
           ? "UPDATE subscribers SET email_sent_at = datetime('now'), email_failed_at = NULL WHERE unsubscribe_token = ?"
           : "UPDATE subscribers SET email_failed_at = datetime('now') WHERE unsubscribe_token = ?",
       ).run(token);
+    },
+    async suppressByHash(email_hash, reason) {
+      const res = db
+        .prepare(
+          "UPDATE subscribers SET suppressed_at = COALESCE(suppressed_at, datetime('now')), suppressed_reason = ? WHERE email_hash = ?",
+        )
+        .run(reason, email_hash) as { changes?: number };
+      return res.changes ?? 0;
     },
   };
 }

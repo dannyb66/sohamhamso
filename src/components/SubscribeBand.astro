@@ -25,6 +25,7 @@
  *   site-wide reader-lang localStorage keys; that is the Masthead's job.
  */
 import { ACTIVE_LANGUAGES } from '../lib/subscribe-langs';
+import { TURNSTILE_SCRIPT_URL, TURNSTILE_SITE_KEY } from '../lib/turnstile';
 
 const LANG_CATALOGUE: Array<{ code: string; label: string }> = [
   { code: 'en', label: 'English' },
@@ -120,8 +121,21 @@ const defaultLabel = languages.find((l) => l.code === defaultLang)?.label ?? 'En
         </div>
       </div>
 
+      <!--
+        Honeypot: off-screen, unlabeled for humans, skipped by tab order.
+        Bots that fill every field get a fake success and nothing stored.
+      -->
+      <div class="subscribe-hp" aria-hidden="true">
+        <label>Website <input type="text" name="website" tabindex="-1" autocomplete="off" data-subscribe-hp /></label>
+      </div>
       <button type="submit" class="subscribe-button" data-i18n="subscribe.button">subscribe</button>
     </form>
+    <!--
+      Cloudflare Turnstile mounts here, lazily (first interaction with the
+      form), in "interaction-only" mode: invisible unless Cloudflare needs
+      a human check. No script loads for readers who never touch the form.
+    -->
+    <div class="subscribe-turnstile" data-subscribe-turnstile data-sitekey={TURNSTILE_SITE_KEY} data-src={TURNSTILE_SCRIPT_URL}></div>
 
     <p class="subscribe-status" data-subscribe-status hidden aria-live="polite"></p>
     <!--
@@ -132,7 +146,7 @@ const defaultLabel = languages.find((l) => l.code === defaultLang)?.label ?? 'En
       without a separate IPC contract between the island and the script.
     -->
     <span data-i18n-msg="pending" data-i18n="subscribe.status.pending" hidden>Subscribing…</span>
-    <span data-i18n-msg="success" data-i18n="subscribe.status.success" hidden>You're subscribed. The first verse arrives at sunrise.</span>
+    <span data-i18n-msg="success" data-i18n="subscribe.status.success" hidden>Almost there — check your inbox for a confirmation email from sohamhamso. Not there in a minute? Look in Spam or Promotions and mark it “Not spam”.</span>
     <span data-i18n-msg="error" data-i18n="subscribe.status.error" hidden>Couldn't subscribe. Try again or email us.</span>
   </div>
 </section>
@@ -155,9 +169,55 @@ const defaultLabel = languages.find((l) => l.code === defaultLang)?.label ?? 'En
       );
       if (node?.textContent) return node.textContent;
       if (kind === "pending") return "Subscribing…";
-      if (kind === "success") return "You're subscribed. The first verse arrives at sunrise.";
+      if (kind === "success")
+        return "Almost there — check your inbox for a confirmation email from sohamhamso. Not there in a minute? Look in Spam or Promotions and mark it “Not spam”.";
       return "Couldn't subscribe. Try again or email us.";
     }
+
+    // ── Turnstile (lazy) ─────────────────────────────────────────────────
+    type TurnstileApi = {
+      render: (el: HTMLElement, opts: Record<string, unknown>) => string;
+      reset: (id?: string) => void;
+    };
+    const tsHost = form.closest("section")?.querySelector<HTMLElement>("[data-subscribe-turnstile]") ?? null;
+    let tsToken = "";
+    let tsWidget: string | undefined;
+    let tsLoading: Promise<void> | null = null;
+    const loadTurnstile = (): Promise<void> => {
+      if (tsLoading || !tsHost) return tsLoading ?? Promise.resolve();
+      tsLoading = new Promise<void>((resolve) => {
+        const w = window as unknown as { turnstile?: TurnstileApi; __shTurnstileReady?: () => void };
+        w.__shTurnstileReady = () => {
+          try {
+            tsWidget = w.turnstile?.render(tsHost, {
+              sitekey: tsHost.dataset.sitekey,
+              appearance: "interaction-only",
+              action: "subscribe",
+              callback: (t: string) => { tsToken = t; },
+              "expired-callback": () => { tsToken = ""; },
+              "error-callback": () => { tsToken = ""; },
+            });
+          } catch { /* widget failed; server decides */ }
+          resolve();
+        };
+        const script = document.createElement("script");
+        script.src = tsHost.dataset.src || "";
+        script.async = true;
+        script.onerror = () => resolve();
+        document.head.appendChild(script);
+      });
+      return tsLoading;
+    };
+    const waitForToken = async (ms = 10000): Promise<string> => {
+      await loadTurnstile();
+      const start = Date.now();
+      while (!tsToken && Date.now() - start < ms) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      return tsToken;
+    };
+    form.addEventListener("focusin", () => { void loadTurnstile(); }, { once: true });
+    form.addEventListener("pointerdown", () => { void loadTurnstile(); }, { once: true });
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -167,15 +227,18 @@ const defaultLabel = languages.find((l) => l.code === defaultLang)?.label ?? 'En
       // form's source-of-truth for `language` is always this field.
       const language = (form.elements.namedItem("language") as HTMLInputElement).value;
 
+      const website = form.querySelector<HTMLInputElement>("[data-subscribe-hp]")?.value ?? "";
+
       status.hidden = false;
       status.textContent = msg("pending");
       status.dataset.state = "pending";
 
       try {
+        const turnstileToken = await waitForToken();
         const res = await fetch("/api/subscribe", {
           method: "POST",
           headers: { "Content-Type": "application/json", "Accept": "application/json" },
-          body: JSON.stringify({ email, language }),
+          body: JSON.stringify({ email, language, website, turnstileToken }),
         });
         const data = await res.json();
         if (res.ok && data.ok) {
@@ -189,6 +252,10 @@ const defaultLabel = languages.find((l) => l.code === defaultLang)?.label ?? 'En
       } catch {
         status.textContent = msg("error");
         status.dataset.state = "error";
+      } finally {
+        // Tokens are single-use: get a fresh one for any retry.
+        tsToken = "";
+        (window as unknown as { turnstile?: TurnstileApi }).turnstile?.reset(tsWidget);
       }
     });
 
@@ -332,6 +399,18 @@ const defaultLabel = languages.find((l) => l.code === defaultLang)?.label ?? 'En
 </script>
 
 <style>
+  .subscribe-hp {
+    position: absolute !important;
+    left: -10000px !important;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .subscribe-turnstile:empty {
+    display: none;
+  }
+
   .subscribe {
     border-top: 1px solid var(--color-rule);
     border-bottom: 1px solid var(--color-rule);

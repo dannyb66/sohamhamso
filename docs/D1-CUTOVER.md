@@ -22,7 +22,9 @@ bunx wrangler d1 migrations apply sohamhamso-pii --remote
 bunx wrangler pages secret put SUBSCRIBER_HASH_PEPPER --project-name sohamhamso
 bunx wrangler pages secret put SUBSCRIBER_EMAIL_KEY --project-name sohamhamso
 bunx wrangler pages secret put RESEND_API_KEY --project-name sohamhamso
-bunx wrangler pages secret put RESEND_FROM --project-name sohamhamso
+bunx wrangler pages secret put RESEND_FROM --project-name sohamhamso      # Sohamhamso Daily Verse <daily@mail.sohamhamso.org>
+bunx wrangler pages secret put TURNSTILE_SECRET_KEY --project-name sohamhamso
+bunx wrangler pages secret put RESEND_WEBHOOK_SECRET --project-name sohamhamso
 bunx wrangler pages deploy dist --project-name sohamhamso --branch main
 ```
 
