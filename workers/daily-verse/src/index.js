@@ -23,7 +23,8 @@
 //
 // Design: "Manuscript + word by word" — centred verse (Devanagari, then
 // IAST), a rule, the English translation, then a word-by-word table. No
-// buttons or interactive parts; the only link is the unsubscribe link.
+// buttons or interactive parts; two plain text links: "Continue reading on
+// sohamhamso.org" (the unit's page on the site) and Unsubscribe.
 
 // provider
 class EmailProviderError extends Error {
@@ -183,7 +184,7 @@ function unitLabel(unit) {
   return `${kind} ${unit.position} of ${unit.text_total}`;
 }
 
-export function renderDailyEmail(unit, unsubscribeUrl) {
+export function renderDailyEmail(unit, unsubscribeUrl, verseUrl) {
   const isProse = unit.section_type === 'prose';
   const deva = isProse ? [unit.devanagari.trim()] : devanagariLines(unit.devanagari);
   const iast = isProse ? [unit.iast.trim()] : iastLines(unit.iast);
@@ -219,6 +220,9 @@ export function renderDailyEmail(unit, unsubscribeUrl) {
     glossRows
       ? `<tr><td style="padding-bottom:6px;font-family:Georgia,'Times New Roman',serif;font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:#8a7a5f;">Word by word</td></tr><tr><td><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">${glossRows}</table></td></tr>`
       : '',
+    verseUrl
+      ? `<tr><td style="padding-top:30px;text-align:center;font-family:Georgia,'Times New Roman',serif;font-size:15px;line-height:1.6;"><a href="${escapeHtml(verseUrl)}" style="color:#a0522d;text-decoration:underline;">Continue reading on sohamhamso.org →</a></td></tr>`
+      : '',
     `<tr><td style="padding-top:34px;text-align:center;font-family:Georgia,'Times New Roman',serif;font-size:12px;line-height:1.6;color:#9a8f7c;">You subscribed at sohamhamso.org · <a href="${escapeHtml(unsubscribeUrl)}" style="color:#9a8f7c;">Unsubscribe</a></td></tr>`,
     '</table>',
     '</td></tr>',
@@ -240,6 +244,7 @@ export function renderDailyEmail(unit, unsubscribeUrl) {
     ...(unit.glosses?.length
       ? ['Word by word', ...unit.glosses.map(([word, gloss]) => `  ${word} — ${gloss}`), '']
       : []),
+    ...(verseUrl ? [`Continue reading on sohamhamso.org: ${verseUrl}`, ''] : []),
     '---',
     `Unsubscribe: ${unsubscribeUrl}`,
   ].join('\n');
@@ -328,7 +333,8 @@ async function sendDailyBatch(env, options) {
         const to = await resolveSubscriberEmail(row, env.SUBSCRIBER_EMAIL_KEY);
         const unsubscribeUrl = new URL('/api/unsubscribe', env.PUBLIC_BASE_URL);
         unsubscribeUrl.searchParams.set('token', row.unsubscribe_token);
-        const { subject, html, text } = renderDailyEmail(unit, unsubscribeUrl.toString());
+        const verseUrl = new URL(unit.path, env.PUBLIC_BASE_URL).toString();
+        const { subject, html, text } = renderDailyEmail(unit, unsubscribeUrl.toString(), verseUrl);
         const message = {
           from: env.RESEND_FROM,
           to: [to],
