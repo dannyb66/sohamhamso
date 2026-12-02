@@ -7,8 +7,13 @@
  *
  * DESIGN CONSTRAINTS (locked from the deployment plan):
  *   - PLAIN-TEXT email aesthetic. No images, no remote fonts, no
- *     CSS tracking pixels. The body is a few short paragraphs and a
- *     confirm link. The footer is a one-line unsubscribe link.
+ *     CSS tracking pixels. The body is a few short paragraphs, the
+ *     confirm button and (when available) today's verse as live text,
+ *     so the first email already carries real content. The footer is
+ *     a one-line unsubscribe link.
+ *   - DELIVERABILITY: one visible link target per action (no long raw
+ *     token URL in the HTML part), no expiry claim the server does not
+ *     enforce, and copy that states why the reader is getting it.
  *   - HTML body is INLINE-STYLED only (Gmail strips <style> blocks
  *     in many client modes). Keep styles minimal.
  *   - SEND BOTH `html` and `text`. Resend's spam score benefits from
@@ -36,6 +41,14 @@ export interface ConfirmEmailInput {
    * resolves to. Always a bare origin (no trailing slash).
    */
   baseUrl: string;
+  /** Today's verse (same one the daily Worker sends). Omitted if unavailable. */
+  verse?: {
+    title: string;
+    path: string;
+    devanagari: string;
+    iast: string;
+    translation: string;
+  } | null;
 }
 
 export interface ConfirmEmailPayload {
@@ -58,13 +71,15 @@ export function confirmEmail(input: ConfirmEmailInput): ConfirmEmailPayload {
   // shape.
   const confirmUrl = `${baseUrl}/api/confirm?token=${encodeURIComponent(unsubscribeToken)}`;
   const unsubscribeUrl = `${baseUrl}/api/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}`;
+  const verse = input.verse?.devanagari ? input.verse : null;
+  const verseUrl = verse ? `${baseUrl}${verse.path}` : null;
 
   // English is the only V1 copy. The `lang` param is accepted but
   // unused until per-language templates land — see file header.
   const subject = 'Confirm your sohamhamso daily verse';
 
-  const text = renderText({ confirmUrl, unsubscribeUrl });
-  const html = renderHtml({ confirmUrl, unsubscribeUrl });
+  const text = renderText({ confirmUrl, unsubscribeUrl, verse, verseUrl });
+  const html = renderHtml({ confirmUrl, unsubscribeUrl, verse, verseUrl });
 
   return { subject, html, text };
 }
@@ -73,45 +88,81 @@ function stripTrailingSlash(s: string): string {
   return s.endsWith('/') ? s.slice(0, -1) : s;
 }
 
+type RenderArgs = {
+  confirmUrl: string;
+  unsubscribeUrl: string;
+  verse: ConfirmEmailInput['verse'];
+  verseUrl: string | null;
+};
+
 // ─── Plain text ───────────────────────────────────────────────────────
-function renderText(args: { confirmUrl: string; unsubscribeUrl: string }): string {
-  return [
-    'Confirm your sohamhamso daily verse.',
+function renderText(args: RenderArgs): string {
+  const lines = [
+    'One click to start your daily verse from sohamhamso.org.',
     '',
-    'You (or someone using your email) subscribed to the daily verse',
-    'from sohamhamso.org. To start receiving it tomorrow at sunrise,',
-    'confirm with the link below:',
+    'You asked for a daily Sanskrit verse at sohamhamso.org. Confirm',
+    'here and the first one arrives tomorrow at sunrise:',
     '',
     args.confirmUrl,
     '',
-    "This link expires in 24 hours. If you didn't subscribe, ignore",
-    "this message — your address won't be added to any list.",
+  ];
+  if (args.verse) {
+    lines.push(
+      `Today's verse — ${args.verse.title}`,
+      '',
+      args.verse.devanagari,
+      args.verse.iast,
+      '',
+      args.verse.translation,
+      '',
+      `Read it with word-by-word glosses: ${args.verseUrl}`,
+      '',
+    );
+  }
+  lines.push(
+    "If this wasn't you, ignore this message; without the click you",
+    "won't receive anything else from us.",
     '',
     '— sohamhamso',
     '',
     '---',
     `Unsubscribe at any time: ${args.unsubscribeUrl}`,
-  ].join('\n');
+  );
+  return lines.join('\n');
 }
 
 // ─── HTML ─────────────────────────────────────────────────────────────
 // Inline-styled only. No <style> block, no external resources, no
 // images. The wrapper <table> is the historical email-client pattern
-// for predictable rendering across Outlook / Gmail / Apple Mail. The
-// body width is a hard cap so long URLs don't trigger horizontal
-// scroll on mobile.
-function renderHtml(args: { confirmUrl: string; unsubscribeUrl: string }): string {
+// for predictable rendering across Outlook / Gmail / Apple Mail.
+const DEVANAGARI_STACK =
+  "'Noto Serif Devanagari','Kohinoor Devanagari','Devanagari Sangam MN','Nirmala UI',Mangal,serif";
+
+function renderHtml(args: RenderArgs): string {
   const confirmHref = escapeAttr(args.confirmUrl);
   const unsubscribeHref = escapeAttr(args.unsubscribeUrl);
+  const verseBlock = args.verse
+    ? [
+        '<tr><td style="border-top:1px solid #d6cfc1;padding:24px 0 8px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#8a8170;">',
+        `Today's verse · ${escapeHtml(args.verse.title)}`,
+        '</td></tr>',
+        `<tr><td lang="sa" style="padding:8px 0;font-family:${DEVANAGARI_STACK};font-size:24px;line-height:1.5;color:#14110d;">${escapeHtml(args.verse.devanagari)}</td></tr>`,
+        `<tr><td style="padding:0 0 12px;font-style:italic;font-size:16px;line-height:1.5;color:#5e564a;">${escapeHtml(args.verse.iast)}</td></tr>`,
+        `<tr><td style="padding:0 0 12px;font-size:16px;line-height:1.6;color:#14110d;">${escapeHtml(args.verse.translation)}</td></tr>`,
+        `<tr><td style="padding:0 0 24px;font-size:14px;"><a href="${escapeAttr(args.verseUrl ?? '')}" style="color:#14110d;">Read it with word-by-word glosses →</a></td></tr>`,
+      ].join('\n')
+    : '';
   return [
     '<!doctype html>',
     '<html lang="en">',
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="color-scheme" content="light">',
     '<title>Confirm your sohamhamso daily verse</title>',
     '</head>',
     '<body style="margin:0;padding:0;background:#faf6ee;font-family:Georgia,\'Times New Roman\',serif;color:#14110d;">',
+    '<div style="display:none;max-height:0;overflow:hidden;">One click to start your daily verse — and here is today\'s.</div>',
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#faf6ee;">',
     '<tr><td align="center" style="padding:32px 16px;">',
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;">',
@@ -119,19 +170,15 @@ function renderHtml(args: { confirmUrl: string; unsubscribeUrl: string }): strin
     'Confirm your sohamhamso daily verse',
     '</td></tr>',
     '<tr><td style="font-size:16px;line-height:1.6;padding-bottom:16px;">',
-    'You (or someone using your email) subscribed to the daily verse from sohamhamso.org. ',
-    'To start receiving it tomorrow at sunrise, confirm with the link below:',
+    'You asked for a daily Sanskrit verse at sohamhamso.org. ',
+    'Confirm below and the first one arrives tomorrow at sunrise.',
     '</td></tr>',
     '<tr><td style="padding-bottom:24px;">',
     `<a href="${confirmHref}" style="display:inline-block;padding:12px 20px;background:#14110d;color:#faf6ee;text-decoration:none;font-size:16px;font-weight:600;">Confirm subscription</a>`,
     '</td></tr>',
-    '<tr><td style="font-size:14px;line-height:1.6;color:#5e564a;padding-bottom:16px;">',
-    'This link expires in 24 hours. ',
-    "If you didn't subscribe, ignore this message — your address won't be added to any list.",
-    '</td></tr>',
+    verseBlock,
     '<tr><td style="font-size:14px;line-height:1.6;color:#5e564a;padding-bottom:32px;">',
-    "If the button above doesn't render, paste this URL into your browser:<br>",
-    `<a href="${confirmHref}" style="color:#5e564a;word-break:break-all;">${confirmHref}</a>`,
+    "If this wasn't you, ignore this message; without the click you won't receive anything else from us.",
     '</td></tr>',
     '<tr><td style="border-top:1px solid #d6cfc1;padding-top:16px;font-size:12px;line-height:1.5;color:#8a8170;">',
     '— sohamhamso<br>',
@@ -142,7 +189,13 @@ function renderHtml(args: { confirmUrl: string; unsubscribeUrl: string }): strin
     '</table>',
     '</body>',
     '</html>',
-  ].join('\n');
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 // Conservative attribute escape — encodes the characters that would

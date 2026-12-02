@@ -1,9 +1,12 @@
-import { confirmEmail } from '../../pipeline/email/templates/confirm-email';
+import { type ConfirmEmailInput, confirmEmail } from '../../pipeline/email/templates/confirm-email';
 
 export type SubscriberEmailEnv = {
   SUBSCRIBER_EMAIL_KEY?: string;
   RESEND_API_KEY?: string;
+  /** e.g. `Sohamhamso Daily Verse <daily@mail.sohamhamso.org>` */
   RESEND_FROM?: string;
+  /** Optional monitored inbox for replies. Omitted from the message when unset. */
+  RESEND_REPLY_TO?: string;
 };
 
 const DEV_KEY = new Uint8Array(32);
@@ -98,6 +101,7 @@ export async function sendSubscriberConfirmation(args: {
   baseUrl: string;
   env: SubscriberEmailEnv;
   requireConfigured: boolean;
+  verse?: ConfirmEmailInput['verse'];
   fetchImpl?: typeof fetch;
 }): Promise<boolean> {
   if (!args.env.RESEND_API_KEY || !args.env.RESEND_FROM) return !args.requireConfigured;
@@ -105,6 +109,7 @@ export async function sendSubscriberConfirmation(args: {
     lang: args.language,
     unsubscribeToken: args.token,
     baseUrl: args.baseUrl,
+    verse: args.verse ?? null,
   });
   const response = await (args.fetchImpl ?? fetch)('https://api.resend.com/emails', {
     method: 'POST',
@@ -118,6 +123,8 @@ export async function sendSubscriberConfirmation(args: {
       subject: payload.subject,
       html: payload.html,
       text: payload.text,
+      ...(args.env.RESEND_REPLY_TO ? { reply_to: args.env.RESEND_REPLY_TO } : {}),
+      tags: [{ name: 'type', value: 'confirmation' }],
     }),
   });
   return response.ok;

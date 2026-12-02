@@ -14,13 +14,22 @@
  *   - Sends the double-opt-in confirmation through the Resend adapter.
  *   - Idempotent on (email_hash, language) — re-subscribes reuse the original
  *     confirmation token and return a friendly 200 response.
+ *   - Abuse guards (list-bombing defence):
+ *       · hidden honeypot field `website` — filled ⇒ silent fake success;
+ *       · Cloudflare Turnstile token, verified server-side when
+ *         TURNSTILE_SECRET_KEY is configured;
+ *       · at most one confirmation email per address per 24h, and never
+ *         to a suppressed (bounced / complained) address.
+ *   - The confirmation email carries today's verse (same rotation as the
+ *     daily Worker) when the static corpus asset is reachable.
  *
  * Reference: plan §"Daily verse engagement loop" and the Eng Review
  * locked decision on HMAC-SHA256 with per-deployment pepper.
  */
 
-import { createHmac, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { APIRoute } from 'astro';
+import { loadDailyVerse } from '../../lib/daily-verse';
 import {
   type D1Database,
   SubscriberUniqueViolation,
@@ -33,6 +42,8 @@ import {
   encryptSubscriberEmail,
   sendSubscriberConfirmation,
 } from '../../lib/subscriber-email';
+import { hashEmail } from '../../lib/subscriber-hash';
+import { verifyTurnstile } from '../../lib/turnstile';
 
 // Server-rendered endpoint — Astro's default `output: 'static'` would
 // prerender this route and reject POST. The opt-out keeps the rest of
@@ -137,14 +148,21 @@ function loadPepper(boundValue?: string): string {
   return DEV_PEPPER;
 }
 
-/**
- * HMAC-SHA256(email, pepper) → hex digest. Email is lowercased + trimmed
- * before hashing so two casings of the same address collapse to one row.
- *
- * Exported for unit-test verification of determinism / pepper sensitivity.
- */
-export function hashEmail(email: string, pepper: string): string {
-  return createHmac('sha256', pepper).update(email.toLowerCase().trim()).digest('hex');
+// Re-exported for unit-test verification of determinism / pepper sensitivity.
+export { hashEmail };
+
+/** One confirmation email per address per window. */
+export const CONFIRMATION_RESEND_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+const PENDING_MESSAGE =
+  'Almost there — check your inbox for a confirmation email from sohamhamso. Not there in a minute? Look in Spam or Promotions and mark it “Not spam”.';
+
+/** D1 `datetime('now')` → epoch ms ("YYYY-MM-DD HH:MM:SS", UTC). */
+export function parseD1Datetime(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const iso = value.includes('T') ? value : `${value.replace(' ', 'T')}Z`;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
 }
 
 /**
@@ -183,6 +201,8 @@ function json(body: unknown, init: ResponseInit = {}): Response {
 export const POST: APIRoute = async ({ request, locals }) => {
   let email = '';
   let language = 'en';
+  let turnstileToken = '';
+  let honeypot = '';
 
   // Accept both JSON (progressive-enhanced fetch) and form-encoded
   // (no-JS fallback) so the form keeps working with the script off.
@@ -194,15 +214,25 @@ export const POST: APIRoute = async ({ request, locals }) => {
       language = String(body?.language ?? 'en')
         .trim()
         .toLowerCase();
+      turnstileToken = String(body?.turnstileToken ?? '');
+      honeypot = String(body?.website ?? '');
     } else {
       const form = await request.formData();
       email = String(form.get('email') ?? '').trim();
       language = String(form.get('language') ?? 'en')
         .trim()
         .toLowerCase();
+      turnstileToken = String(form.get('cf-turnstile-response') ?? '');
+      honeypot = String(form.get('website') ?? '');
     }
   } catch {
     return json({ ok: false, message: "Couldn't read the request. Try again." }, { status: 400 });
+  }
+
+  // Honeypot: humans never see the `website` field. Answer exactly like a
+  // real signup so bots learn nothing, but store and send nothing.
+  if (honeypot.trim() !== '') {
+    return json({ ok: true, message: PENDING_MESSAGE });
   }
 
   if (!email || !EMAIL_RE.test(email)) {
@@ -228,7 +258,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
     locals as
       | {
           runtime?: {
-            env?: { PII_DB?: D1Database; SUBSCRIBER_HASH_PEPPER?: string } & SubscriberEmailEnv;
+            env?: {
+              PII_DB?: D1Database;
+              SUBSCRIBER_HASH_PEPPER?: string;
+              TURNSTILE_SECRET_KEY?: string;
+              ASSETS?: { fetch: (request: Request) => Promise<Response> };
+            } & SubscriberEmailEnv;
           };
         }
       | undefined
@@ -248,6 +283,24 @@ export const POST: APIRoute = async ({ request, locals }) => {
       { status: 500 },
     );
   }
+  const human = await verifyTurnstile({
+    secret: env?.TURNSTILE_SECRET_KEY,
+    token: turnstileToken,
+    remoteIp: request.headers.get('cf-connecting-ip'),
+  });
+  if (!human.ok) {
+    return json(
+      {
+        ok: false,
+        message:
+          human.reason === 'unreachable'
+            ? "We couldn't run the bot check. Try again in a moment."
+            : "We couldn't verify the request. Refresh the page and try again.",
+      },
+      { status: human.reason === 'unreachable' ? 503 : 400 },
+    );
+  }
+
   const email_hash = hashEmail(email, pepper);
   const unsubscribe_token = generateUnsubscribeToken();
   const region = regionForRequest(request.headers);
@@ -256,6 +309,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
   const db = await getSubscriberDb(env);
   let confirmationToken = unsubscribe_token;
   let alreadyConfirmed = false;
+  let suppressed = false;
+  let sentRecently = false;
   try {
     await db.insertSubscriber({
       email_hash,
@@ -273,6 +328,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
       if (existing) {
         confirmationToken = existing.unsubscribe_token;
         alreadyConfirmed = existing.confirmed;
+        suppressed = Boolean(existing.suppressed_at);
+        const lastSent = parseD1Datetime(existing.email_sent_at);
+        sentRecently = lastSent !== null && Date.now() - lastSent < CONFIRMATION_RESEND_WINDOW_MS;
       }
     } else {
       // biome-ignore lint/suspicious/noConsole: server-side error trace
@@ -284,9 +342,13 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
   }
 
-  if (!alreadyConfirmed) {
+  if (!alreadyConfirmed && !suppressed && !sentRecently) {
     let sent = false;
     try {
+      const verse = await loadDailyVerse({
+        assets: env?.ASSETS,
+        baseUrl: new URL(request.url),
+      });
       sent = await sendSubscriberConfirmation({
         email,
         language,
@@ -294,6 +356,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         baseUrl: new URL(request.url).origin,
         env: env ?? {},
         requireConfigured: edge,
+        verse,
       });
       await db.markConfirmationDelivery?.(confirmationToken, sent);
     } catch (error) {
@@ -313,7 +376,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     ok: true,
     message: alreadyConfirmed
       ? "You're already confirmed. The next verse arrives at sunrise."
-      : "You're subscribed pending confirmation. Check your inbox; after confirmation, the first verse arrives at sunrise.",
+      : PENDING_MESSAGE,
   });
 };
 

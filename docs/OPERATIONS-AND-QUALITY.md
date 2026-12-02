@@ -90,7 +90,7 @@ A calendar-specific cron expression recurs annually unless disabled; a dated lau
 | --- | --- | --- |
 | Local reader | Bun, local schema/YAML; optional `SOHAMHAMSO_DB_PATH` | No API credentials needed |
 | Cloudflare corpus SSR | Generated `dist/_data/corpus/` bundles and the `ASSETS` binding | Public verse/search/OG reads; no database credentials |
-| Subscriber writes | `PII_DB`, `SUBSCRIBER_HASH_PEPPER`, `SUBSCRIBER_EMAIL_KEY`, `RESEND_API_KEY`, `RESEND_FROM` | D1 subscribe/confirm/unsubscribe and inline confirmation mail |
+| Subscriber writes | `PII_DB`, `SUBSCRIBER_HASH_PEPPER`, `SUBSCRIBER_EMAIL_KEY`, `RESEND_API_KEY`, `RESEND_FROM`, `TURNSTILE_SECRET_KEY`, `RESEND_WEBHOOK_SECRET`, optional `RESEND_REPLY_TO` | D1 subscribe/confirm/unsubscribe, inline confirmation mail, bot check, bounce/complaint suppression ([deliverability](EMAIL-DELIVERABILITY.md)) |
 | Translation/embeddings | Anthropic/OpenAI keys in pipeline documentation | Live model requests incur charges |
 | TTS/render/storage/upload | [YouTube secrets module](../pipeline/youtube/secrets.ts), [.env.example](../.env.example) | Provider calls, storage changes, OAuth publishing |
 | Cloud observability | [.env.example](../.env.example), Cloudflare/R2/GSC credentials | Live telemetry queries/setup |

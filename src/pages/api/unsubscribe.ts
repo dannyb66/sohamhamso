@@ -80,6 +80,27 @@ export const GET: APIRoute = async ({ url, locals }) => {
   return redirect('/unsubscribed');
 };
 
+/**
+ * RFC 8058 one-click unsubscribe. Mail clients (Gmail, Yahoo, Apple)
+ * POST `List-Unsubscribe=One-Click` to the URL from the daily email's
+ * `List-Unsubscribe` header — no redirect, no page, just a 200.
+ * Same enumeration defence as GET: identical response either way.
+ */
+export const POST: APIRoute = async ({ url, locals }) => {
+  const token = (url.searchParams.get('token') ?? '').trim();
+  if (token && TOKEN_RE.test(token)) {
+    try {
+      const env = (locals as { runtime?: { env?: { PII_DB?: D1Database } } } | undefined)?.runtime
+        ?.env;
+      const confirm = await getSubscriberConfirm(env);
+      await confirm.deleteByToken(token);
+    } catch (err) {
+      console.error('[unsubscribe] one-click DB error', err);
+    }
+  }
+  return new Response(null, { status: 200, headers: { 'Cache-Control': 'no-store' } });
+};
+
 // All other methods 405.
 function methodNotAllowed(): Response {
   return new Response(JSON.stringify({ ok: false, message: 'GET only.' }), {
@@ -91,6 +112,5 @@ function methodNotAllowed(): Response {
   });
 }
 
-export const POST: APIRoute = () => methodNotAllowed();
 export const PUT: APIRoute = () => methodNotAllowed();
 export const DELETE: APIRoute = () => methodNotAllowed();

@@ -46,11 +46,23 @@ const colophonHref = localePathFor('/about/colophon', lang);
 
     <p>
       The first exception is the daily-verse email. If you subscribe, we
-      store an HMAC-SHA256 hash of your address — not the plaintext
-      email — along with your language preference and an unsubscribe
-      token. The hash means we can deliver mail and check duplicates
-      without keeping a usable email list at rest. We do not share or
-      sell anything.
+      store your address so we can mail you: an HMAC-SHA256 hash (used
+      to spot duplicates), an encrypted copy, and — while the mailer is
+      being stabilised — a plain copy that will be removed. Alongside it
+      we keep your language preference, an unsubscribe token, and
+      delivery status (including whether an address bounced or marked
+      our mail as spam, so we never write to it again). Mail is sent
+      through <a href="https://resend.com/legal/privacy-policy" rel="noopener noreferrer">Resend</a>.
+      We do not share or sell anything.
+    </p>
+
+    <p>
+      To keep bots from signing up other people's addresses, the
+      subscribe form uses Cloudflare
+      <a href="https://www.cloudflare.com/turnstile-privacy-policy/" rel="noopener noreferrer">Turnstile</a>.
+      Its script loads only after you start using the form, sets no
+      cookies, and usually shows nothing; Cloudflare sees the request
+      details it needs to tell a person from a bot.
     </p>
 
     <p>
