@@ -3,18 +3,25 @@
 # 2026-09-21); checked in here so changes are reviewed and versioned.
 #
 # Deploy:   bunx wrangler deploy --config workers/daily-verse/wrangler.toml
-# Secrets:  CRON_SECRET, RESEND_API_KEY, RESEND_FROM, SUBSCRIBER_EMAIL_KEY
+# Secrets:  CRON_SECRET, RESEND_API_KEY, RESEND_FROM, SUBSCRIBER_EMAIL_KEY,
+#           ALERT_EMAIL (failure alerts; kept out of the repo)
 #           (+ optional RESEND_REPLY_TO) via `wrangler secret put`.
 name = "sohamhamso-daily-verse"
 main = "src/index.js"
 compatibility_date = "2026-06-01"
 
 [triggers]
-# 06:00 UTC → EU subscribers, 13:00 UTC → everyone else (see regionForCron).
-crons = ["0 13 * * *", "0 6 * * *"]
+# 06:00 UTC → EU subscribers, 13:00 UTC → everyone else (see parseCron).
+# :30 runs retry anything the :00 run missed (per-day dedup makes it safe).
+crons = ["0 6 * * *", "30 6 * * *", "0 13 * * *", "30 13 * * *"]
+
+[observability]
+enabled = true
 
 [vars]
-MAX_DAILY_SENDS = "50"
+# Per-run cap. Resend's free plan allows 100 emails/day across ALL mail
+# (confirmations + daily + alerts); raise with the plan.
+MAX_DAILY_SENDS = "90"
 PUBLIC_BASE_URL = "https://sohamhamso.org"
 
 [[d1_databases]]
