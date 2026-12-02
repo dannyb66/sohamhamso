@@ -228,6 +228,100 @@ writeJson(join(outDir, 'lemma-summaries.json'), {
   })),
 });
 
+// ── Daily-email reading order ───────────────────────────────────────────
+// Each subscriber reads the corpus in this order, one unit per day, from
+// wherever their last delivery left off (workers/daily-verse). The Worker
+// loads `mail/index.json` (keys only, small) plus the one English-only
+// chunk it needs, so a cron run never parses a multi-megabyte bundle.
+const MAIL_TEXT_ORDER = [
+  'siva-sutras',
+  'vijnana-bhairava-tantra',
+  'spanda-karikas',
+  'pratyabhijna-hrdayam',
+  'paratrisika',
+  'sivadrsti',
+  'isvarapratyabhijna-karika',
+  'tantrasara',
+  'gitartha-samgraha',
+  'karpuradi-stotra',
+  'mahanirvana-tantra',
+];
+const MAIL_CHUNK_SIZE = 50;
+{
+  const ordered = [
+    ...MAIL_TEXT_ORDER.map((slug) => texts.find((t) => t.slug === slug)).filter((t): t is TextRow =>
+      Boolean(t),
+    ),
+    ...texts.filter((t) => !MAIL_TEXT_ORDER.includes(t.slug)),
+  ];
+  type MailUnit = {
+    key: string;
+    path: string;
+    text_title: string;
+    chapter: number;
+    verse_num: number;
+    position: number;
+    text_total: number;
+    section_type: string;
+    devanagari: string;
+    iast: string;
+    translation: string;
+    glosses: Array<[string, string]>;
+  };
+  const units: MailUnit[] = [];
+  for (const text of ordered) {
+    const verses = rows<Row>(
+      db,
+      'SELECT * FROM verses WHERE text_id = ? ORDER BY chapter, verse_num',
+      [text.id],
+    );
+    verses.forEach((verse, i) => {
+      const id = Number(verse.id);
+      const translation =
+        rows<{ translation_text: string }>(
+          db,
+          `SELECT translation_text FROM translations WHERE verse_id = ? AND lang = 'en'
+             AND status IN ('published', 'reviewed')
+           ORDER BY CASE status WHEN 'reviewed' THEN 0 ELSE 1 END, ai_assisted ASC, created_at ASC LIMIT 1`,
+          [id],
+        )[0]?.translation_text ?? '';
+      if (!translation || !verse.devanagari) return;
+      const glosses = rows<{ lemma_iast: string | null; word_sa: string; gloss_text: string }>(
+        db,
+        `SELECT lemma_iast, word_sa, gloss_text FROM word_glosses
+         WHERE verse_id = ? AND gloss_lang = 'en' ORDER BY word_idx`,
+        [id],
+      ).map((g) => [g.lemma_iast ?? g.word_sa, g.gloss_text] as [string, string]);
+      units.push({
+        key: `${text.slug}/${verse.chapter}/${verse.verse_num}`,
+        path: `/${text.tradition}/${text.slug}/${verse.chapter}/${verse.verse_num}`,
+        text_title: text.title_en,
+        chapter: Number(verse.chapter),
+        verse_num: Number(verse.verse_num),
+        position: i + 1,
+        text_total: verses.length,
+        section_type: String(verse.section_type ?? 'verse'),
+        devanagari: String(verse.devanagari),
+        iast: String(verse.iast ?? ''),
+        translation,
+        glosses,
+      });
+    });
+  }
+  writeJson(join(outDir, 'mail', 'index.json'), {
+    version: 1,
+    chunk_size: MAIL_CHUNK_SIZE,
+    keys: units.map((u) => u.key),
+  });
+  for (let start = 0; start < units.length; start += MAIL_CHUNK_SIZE) {
+    writeJson(join(outDir, 'mail', `chunk-${start / MAIL_CHUNK_SIZE}.json`), {
+      version: 1,
+      start,
+      units: units.slice(start, start + MAIL_CHUNK_SIZE),
+    });
+  }
+}
+
 writeJson(join(outDir, 'manifest.json'), manifest);
 db.close();
 
