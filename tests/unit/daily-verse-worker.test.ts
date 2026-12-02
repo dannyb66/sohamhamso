@@ -3,7 +3,6 @@
  * filter, per-day dedup, one-click unsubscribe headers.
  */
 import { describe, expect, it } from 'vitest';
-// @ts-expect-error — plain JS Worker module without type declarations
 import { sendDailyBatch } from '../../workers/daily-verse/src/index.js';
 import { listFixtureDeliveries, makeD1Fixture } from '../helpers/d1-fixture';
 
