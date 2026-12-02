@@ -164,6 +164,7 @@ describe('guards', () => {
       `<https://sohamhamso.org/api/unsubscribe?token=${'1'.padStart(32, 'T')}>`,
     );
     expect(headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+    expect(provider.sent[0].html).toContain('href="https://sohamhamso.org/trika/siva-sutras/1/1"');
     const again = await sendDailyBatch(env, {
       region: 'us',
       now,
@@ -256,7 +257,7 @@ describe('rendering', () => {
     ]);
   });
 
-  it('renders the full verse, translation and word-by-word with only an unsubscribe link', () => {
+  it('renders the full verse, translation, word-by-word, a link to the verse page and unsubscribe', () => {
     const u = unit('vijnana-bhairava-tantra/1/47', 0, {
       devanagari: 'यत्र यत्र मनो याति । तत्र तत्र शिवावस्था ॥४७॥',
       iast: 'yatra yatra mano yāti | tatra tatra śivāvasthā',
@@ -271,12 +272,18 @@ describe('rendering', () => {
     const { subject, html, text } = renderDailyEmail(
       u,
       'https://sohamhamso.org/api/unsubscribe?token=X',
+      'https://sohamhamso.org/trika/vijnana-bhairava-tantra/1/47',
     );
     expect(subject).toBe('Vijñāna Bhairava Tantra 1.47');
     expect(html).toContain('यत्र यत्र मनो याति ।<br>तत्र तत्र शिवावस्था ॥');
     expect(html).toContain('Verse 47 of 163');
     expect(html).toContain('Word by word');
-    expect((html.match(/<a /g) ?? []).length).toBe(1);
+    expect((html.match(/<a /g) ?? []).length).toBe(2);
+    expect(html).toContain('href="https://sohamhamso.org/trika/vijnana-bhairava-tantra/1/47"');
+    expect(html).toContain('Continue reading on sohamhamso.org');
     expect(text).toContain('yatra yatra — wherever');
+    expect(text).toContain(
+      'Continue reading on sohamhamso.org: https://sohamhamso.org/trika/vijnana-bhairava-tantra/1/47',
+    );
   });
 });
